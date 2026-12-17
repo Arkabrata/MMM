@@ -22,6 +22,7 @@ def project(tmp_path, monkeypatch):
     for name in ["example_weekly.csv", "example_lift_tests.csv"]:
         shutil.copy(ROOT / "data" / name, tmp_path / "data")
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MMM_APP_PASSWORD", raising=False)
     return tmp_path
 
 
@@ -72,6 +73,28 @@ def test_fit_page_runs_data_checks(project):
     assert not at.exception
     assert any("Data OK: 179 periods" in s.value for s in at.success)
     assert any(b.label == "Fit model" for b in at.button)
+
+
+def test_password_gate(project, monkeypatch):
+    monkeypatch.setenv("MMM_APP_PASSWORD", "s3cret-pw")
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    assert not at.exception
+    assert not at.sidebar.radio  # no navigation or page content before login
+    assert not any(b.label == "Fit model" for b in at.button)
+
+    at.text_input[0].input("wrong")
+    at.button[0].click()
+    at.run()
+    assert any("Incorrect password" in e.value for e in at.error)
+    assert not at.sidebar.radio
+
+    at.text_input[0].input("s3cret-pw")
+    at.button[0].click()
+    at.run()
+    assert not at.exception
+    assert at.sidebar.radio  # pages are reachable now
+    assert any("Data OK: 179 periods" in s.value for s in at.success)
+    assert not at.text_input or all(t.label != "Password" for t in at.text_input)
 
 
 def test_results_page_without_runs(project):

@@ -1,0 +1,31 @@
+# mmm-tool web UI for a team.  Start with:  docker compose up -d --build
+# Then open http://localhost:8501 (put it behind your SSO / HTTPS reverse proxy for real use).
+#
+# Resources: a Meridian fit runs in the web process and is CPU- and memory-heavy.
+# Fits with many channels / geos and full sampling use several GB of RAM. Give the container at
+# least 2 CPUs and 4 GB RAM; 8 GB+ if you model 15+ channels. If a fit is killed (exit 137 /
+# OOM in `docker compose logs`), raise the memory limit. Only one fit runs at a time per instance.
+services:
+  mmm-tool:
+    build: .
+    image: mmm-tool:latest
+    init: true                      # forwards stop signals to the Streamlit child process
+    ports:
+      - "8501:8501"
+    environment:
+      # Optional shared password for the UI. Leave unset to disable the login screen.
+      # Set it in a .env file next to this one (MMM_APP_PASSWORD=...) rather than here.
+      MMM_APP_PASSWORD: ${MMM_APP_PASSWORD:-}
+    volumes:
+      - mmm-data:/app/data          # uploaded CSVs and your own data files
+      - mmm-outputs:/app/outputs    # fitted runs (incl. model.pkl). Mount only this app's own outputs.
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: "4"
+          memory: 8g
+
+volumes:
+  mmm-data:
+  mmm-outputs:

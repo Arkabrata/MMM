@@ -6,14 +6,18 @@ Pages:
 - Budget optimiser: re-split the budget using a fitted run.
 
 Safety: the UI only loads ``model.pkl`` files from run folders listed under ``outputs/`` (ones this tool wrote). It never unpickles uploaded files.
+
+Access: if the ``MMM_APP_PASSWORD`` environment variable is set, every page asks for that password first. This is a simple shared-password gate for small teams; for real team use, put the app behind your company's SSO / reverse proxy over HTTPS (see "Deploying for a team" in the README).
 """
 
 from __future__ import annotations
 
 import contextlib
+import hmac
 import io
 import json
 import math
+import os
 import re
 from datetime import datetime
 from pathlib import Path
@@ -37,7 +41,32 @@ UPLOAD_DIR = ROOT / "data" / "uploads"  # git-ignored with the rest of data/
 ALL_CHANNELS = "All Channels"
 COLORS = {"actual": "#f58518", "predicted": "#1f77b4", "baseline": "#2ca02c", "optimal": "#1f77b4", "current": "#9e9e9e"}  # fmt: skip
 
+PASSWORD_ENV = "MMM_APP_PASSWORD"
+
 st.set_page_config(page_title="mmm-tool", page_icon="📈", layout="wide")
+
+
+def require_password() -> None:
+    """Stop the script until the user enters ``$MMM_APP_PASSWORD``. Does nothing if it is unset.
+
+    The password is compared in constant time and is never logged or echoed back.
+    """
+    expected = os.environ.get(PASSWORD_ENV, "")
+    if not expected or st.session_state.get("authenticated"):
+        return
+    st.title("📈 mmm-tool")
+    with st.form("login"):
+        entered = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Sign in")
+    if submitted:
+        if hmac.compare_digest(entered.encode(), expected.encode()):
+            st.session_state.authenticated = True
+            st.rerun()
+        st.error("Incorrect password.")
+    st.stop()
+
+
+require_password()
 
 
 # ---------------------------------------------------------------------------

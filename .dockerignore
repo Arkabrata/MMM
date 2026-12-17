@@ -1,0 +1,29 @@
+# Keep the build context small and free of local data/results.
+.git
+.gitignore
+.venv
+.pytest_cache
+.ruff_cache
+.claude
+**/__pycache__
+**/*.py[oc]
+build/
+dist/
+*.egg-info
+
+# Run outputs (pickled models, posteriors) never go into the image.
+outputs/
+*.nc
+
+# Real data stays out; only the demo files ship.
+data/*
+!data/README.md
+!data/example_weekly.csv
+!data/example_lift_tests.csv
+
+# Not needed at runtime.
+tests/
+docs/
+Dockerfile
+docker-compose.yml
+.dockerignore

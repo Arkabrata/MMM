@@ -155,6 +155,36 @@ The tool reads one CSV (or the upload in the UI); it has no built-in connectors 
 
 Either way, aggregate to one row per week (and region, for geo models), with spend in the same currency as revenue.
 
+## Deploying for a team
+
+The repo ships a `Dockerfile` and `docker-compose.yml`, so another team can run the web UI on their own server or cloud VM without installing Python. The image is Python 3.13 slim with dependencies installed from `uv.lock` (`uv sync --frozen --no-dev`), runs as a non-root user and serves the UI on port 8501.
+
+```bash
+docker compose up -d --build        # build and start; UI at http://<host>:8501
+docker compose logs -f              # fit progress and errors
+```
+
+Or with plain Docker:
+
+```bash
+docker build -t mmm-tool .
+docker run -d --init -p 8501:8501 -e MMM_APP_PASSWORD='choose-a-password' \
+  -v mmm-data:/app/data -v mmm-outputs:/app/outputs mmm-tool
+```
+
+**Volumes.** `/app/data` holds data files and CSVs uploaded in the UI (`data/uploads/`); `/app/outputs` holds fitted runs. Mount both so work survives container restarts and upgrades. A new named volume starts with the demo data from the image; a bind mount (`-v ./data:/app/data`) hides it, so copy in your own CSVs. To use your own configs, mount a folder over `/app/configs`. CLI commands run in the same container, e.g. `docker compose exec mmm-tool mmm-tool fit configs/example.yaml`.
+
+**Access control.** The UI has no user accounts. Set `MMM_APP_PASSWORD` (e.g. in a `.env` file next to `docker-compose.yml`) and every page asks for that shared password first; leave it unset and the app opens straight away, as it does locally. The password is compared in constant time and never logged. This is a basic gate, not real authentication: for team use, also put the app behind your company's SSO or reverse proxy over HTTPS (for example oauth2-proxy, Cloudflare Access or Google Cloud IAP) and don't expose port 8501 directly to the internet. Streamlit needs WebSocket support from the proxy.
+
+**Resources.** Meridian pulls in TensorFlow and JAX, so the image is several GB. Fits run on CPU; give the container at least 2 CPUs and 4 GB RAM, and 8 GB or more for many channels or geo models (fits with many channels use several GB). If a fit dies with exit code 137, it ran out of memory: raise the limit in `docker-compose.yml`.
+
+**Known limits.**
+
+- **One fit at a time per instance.** A fit runs inside the web process and blocks it for its duration (about 40 s on the demo data, much longer for large models); other users' requests wait. For heavy use, run several instances or run fits as batch jobs with the CLI.
+- **Runs are stored on local disk** in `/app/outputs`. There is no database or object storage; back up the volume, and don't share one `outputs` volume between instances that fit at the same time.
+- **`model.pkl` is a pickle**, which can run code when loaded. Only mount the app's own `outputs/` folder, never a folder other people can write files into.
+- **No per-user isolation.** Everyone who can open the app sees and can use every run and upload. Use separate instances (and volumes) for teams that must not see each other's data.
+
 ## Project layout
 
 ```
@@ -171,12 +201,13 @@ src/mmm_tool/
 configs/        examples (plain and lift-test calibrated) and a many-channel template
 data/           input CSVs (demo dataset included)
 tests/          unit, UI and end-to-end tests
+Dockerfile, docker-compose.yml   container image and compose file for hosting the UI
 ```
 
 ## Tests
 
 ```bash
-uv run pytest            # 83 fast tests: configs, data checks, lift tests, Meridian inputs, optimiser rules, UI pages (~8 s)
+uv run pytest            # 84 fast tests: configs, data checks, lift tests, Meridian inputs, optimiser rules, UI pages and password gate (~8 s)
 uv run pytest -m slow    # 6 end-to-end tests: national, geo and calibrated fits, three optimisation scenarios (~50 s)
 uv run ruff check .
 ```
