@@ -14,6 +14,7 @@ dependencies = [
     # Bump deliberately and re-run the tests when upgrading.
     "google-meridian>=2.3.0,<2.4",
     "pyyaml>=6.0.5",
+    "streamlit>=1.40",
 ]
 
 [project.scripts]

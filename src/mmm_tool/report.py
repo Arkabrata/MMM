@@ -57,24 +57,35 @@ def channel_table(mmm: Meridian) -> pd.DataFrame:
     return out
 
 
-def plot_model_fit(mmm: Meridian, path: Path) -> None:
+def fit_table(mmm: Meridian) -> pd.DataFrame:
+    """Actual vs predicted outcome per period (summed over geos), with the no-media baseline."""
     fit = Analyzer(mmm).expected_vs_actual_data(aggregate_geos=True, confidence_level=CONFIDENCE)
     fit = fit.isel(evaluation_set=0)
-    dates = pd.to_datetime(fit["time"].values)
+    return pd.DataFrame(
+        {
+            "date": pd.to_datetime(fit["time"].values),
+            "actual": fit["actual"].values,
+            "predicted": fit["expected"].sel(metric="mean").values,
+            "predicted_ci_lower": fit["expected"].sel(metric="ci_lo").values,
+            "predicted_ci_upper": fit["expected"].sel(metric="ci_hi").values,
+            "baseline": fit["baseline"].sel(metric="mean").values,
+        }
+    )
 
+
+def plot_model_fit(fit: pd.DataFrame, path: Path) -> None:
+    dates = fit["date"]
     fig, ax = plt.subplots(figsize=(11, 4.5))
     ax.fill_between(
         dates,
-        fit["expected"].sel(metric="ci_lo"),
-        fit["expected"].sel(metric="ci_hi"),
+        fit["predicted_ci_lower"],
+        fit["predicted_ci_upper"],
         alpha=0.25,
         color="C0",
         linewidth=0,
     )
-    ax.plot(dates, fit["expected"].sel(metric="mean"), color="C0", label="Predicted")
-    ax.plot(
-        dates, fit["baseline"].sel(metric="mean"), color="C2", ls="--", label="Baseline (no media)"
-    )
+    ax.plot(dates, fit["predicted"], color="C0", label="Predicted")
+    ax.plot(dates, fit["baseline"], color="C2", ls="--", label="Baseline (no media)")
     ax.plot(dates, fit["actual"], color="black", lw=1.2, label="Actual")
     ax.set(title=f"Model fit: predicted vs actual ({CONFIDENCE:.0%} interval)", ylabel="Outcome")
     ax.legend(loc="upper left", frameon=False)
@@ -104,17 +115,31 @@ def plot_roi(table: pd.DataFrame, path: Path) -> None:
     plt.close(fig)
 
 
+def new_run_dir(output_dir: Path) -> Path:
+    """Create a unique ``run_<timestamp>`` folder (with a suffix if two runs start in the same second)."""
+    stamp = datetime.now().strftime("run_%Y%m%d_%H%M%S")
+    for i in range(100):
+        run_dir = output_dir / (stamp if i == 0 else f"{stamp}_{i}")
+        try:
+            run_dir.mkdir(parents=True, exist_ok=False)
+            return run_dir
+        except FileExistsError:
+            continue
+    raise RuntimeError(f"Could not create a run folder in {output_dir}")
+
+
 def write_outputs(
     mmm: Meridian, df: pd.DataFrame, config: ModelConfig, diagnostics: Diagnostics, *, quick: bool
 ) -> Path:
     """Write everything for one run into a timestamped folder and return its path."""
-    run_dir = config.output_dir / datetime.now().strftime("run_%Y%m%d_%H%M%S")
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = new_run_dir(config.output_dir)
 
     table = channel_table(mmm)
     table.to_csv(run_dir / "channels.csv")
     diagnostics.rhat_by_param.to_csv(run_dir / "convergence.csv")
-    plot_model_fit(mmm, run_dir / "model_fit.png")
+    fit = fit_table(mmm)
+    fit.to_csv(run_dir / "fit.csv", index=False)
+    plot_model_fit(fit, run_dir / "model_fit.png")
     plot_roi(table, run_dir / "roi.png")
 
     try:
