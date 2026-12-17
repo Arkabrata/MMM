@@ -9,8 +9,9 @@ wheels/
 # Virtual environments
 .venv
 
-# Business data and run outputs: never commit by accident
+# Real data and run outputs: never commit by accident
 data/*
 !data/example_weekly.csv
+!data/README.md
 outputs/
 *.nc
