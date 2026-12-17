@@ -15,7 +15,7 @@ def _load(config_path: str):
     df = load_data(config)
     report = check_data(df, config)
     print(f"Config: {config_path}")
-    print(f"Channels ({len(config.channel_columns)}): {', '.join(config.channel_columns)}")
+    print(f"Channels ({len(config.channels)}): {', '.join(config.channels)}")
     print(f"Controls ({len(config.control_columns)}): {', '.join(config.control_columns) or '-'}")
     report.print()
     return config, df
@@ -29,7 +29,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 def cmd_fit(args: argparse.Namespace) -> int:
     config, df = _load(args.config)
 
-    # Imported here so `check` stays fast: pymc takes several seconds to import.
+    # Imported here so `check` stays fast: Meridian (TensorFlow/JAX) takes several seconds to import.
     from mmm_tool.model import diagnose, fit
     from mmm_tool.report import write_outputs
 
@@ -46,6 +46,10 @@ def cmd_fit(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     warnings.filterwarnings("ignore", category=FutureWarning)
     warnings.filterwarnings("ignore", category=SyntaxWarning)
+    # Meridian emits informational UserWarnings (e.g. arguments ignored for national models).
+    warnings.filterwarnings("ignore", category=UserWarning, module=r"meridian\.")
+    warnings.filterwarnings("ignore", message="invalid value encountered", category=RuntimeWarning)
+    warnings.filterwarnings("ignore", message="trace group is not defined", category=UserWarning)
 
     parser = argparse.ArgumentParser(prog="mmm-tool", description="Marketing Mix Modelling tool.")
     sub = parser.add_subparsers(dest="command", required=True)

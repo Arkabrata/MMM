@@ -1,7 +1,7 @@
 [project]
 name = "mmm-tool"
 version = "0.1.0"
-description = "Config-driven Bayesian Marketing Mix Modelling tool built on pymc-marketing."
+description = "Config-driven Bayesian Marketing Mix Modelling tool built on Google Meridian."
 readme = "README.md"
 authors = [
     { name = "Arkabrata Chakraborty", email = "46030955+Arkabrata@users.noreply.github.com" }
@@ -10,9 +10,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
-    # Pinned below the next minor release: pymc-marketing's API changes between minors.
+    # Pinned below the next minor release: Meridian's API changes between minors.
     # Bump deliberately and re-run the tests when upgrading.
-    "pymc-marketing>=1.6.0,<1.7",
+    "google-meridian>=2.3.0,<2.4",
     "pyyaml>=6.0.5",
 ]
 

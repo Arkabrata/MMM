@@ -1,19 +1,37 @@
-# Template for real data with many channels. Replace the column names with yours,
-# then run `uv run mmm-tool check configs/<your-file>.yaml` before fitting.
+# Template for real data with many channels, optionally by region (geo).
+# Replace the column names with yours, then run
+#   uv run mmm-tool check configs/<your-file>.yaml
+# before fitting.
 
 data_path: ../data/your_weekly_data.csv
 date_column: week_start
 target_column: revenue
+kpi_type: revenue
 
-channel_columns:                # spend in currency, one column per channel
-  - tv
-  - youtube
-  - meta
-  - google_search
-  - google_display
-  - instagram
-  - influencers
-  - print
+# Geo-level data (one row per region per week) gives the model far more signal per channel.
+# Delete these two lines for national data (one row per week).
+geo_column: region
+population_column: population   # people per region; required with geo_column
+
+spend_columns:                  # spend in the same currency as revenue
+  - tv_spend
+  - youtube_spend
+  - meta_spend
+  - search_spend
+  - display_spend
+  - instagram_spend
+  - influencer_spend
+  - print_spend
+
+media_columns:                  # optional exposure metric per channel, same order as above
+  - tv_grps
+  - youtube_impressions
+  - meta_impressions
+  - search_clicks
+  - display_impressions
+  - instagram_impressions
+  - influencer_reach
+  - print_spend                 # no exposure data: reuse the spend column
 
 control_columns:
   - promo_flag
@@ -22,14 +40,19 @@ control_columns:
 
 adstock: geometric
 adstock_max_lag: 8
-saturation: logistic
-yearly_seasonality: 2
+knots: auto
+
+# Optional: ROI prior, LogNormal(mu, sigma). Default mu=0.2, sigma=0.9 (median ROI ~1.2).
+# Tighten it if you have benchmarks or experiments, e.g. median ROI 2.5 -> mu = ln(2.5) = 0.92.
+# roi_prior:
+#   mu: 0.92
+#   sigma: 0.5
 
 output_dir: ../outputs
 
 sampler:
   chains: 4
-  tune: 2000                    # more channels usually need longer tuning
-  draws: 1000
-  target_accept: 0.95
-  random_seed: 42
+  n_adapt: 1500                 # more channels usually need longer adaptation
+  n_burnin: 500
+  n_keep: 1000
+  seed: 42

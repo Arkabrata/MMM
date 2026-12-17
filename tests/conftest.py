@@ -21,7 +21,7 @@ def pytest_collection_modifyitems(config, items):
 
 @pytest.fixture
 def write_config(tmp_path):
-    """Write a config dict (plus optional CSV) to tmp_path and return the config path."""
+    """Write a config dict (plus CSV) to tmp_path and return the config path."""
 
     def _write(overrides: dict | None = None, df: pd.DataFrame | None = None) -> Path:
         if df is None:
@@ -31,11 +31,12 @@ def write_config(tmp_path):
             "data_path": "data.csv",
             "date_column": "date",
             "target_column": "sales",
-            "channel_columns": ["tv", "search"],
+            "spend_columns": ["tv", "search"],
             "control_columns": ["promo"],
             "output_dir": "out",
         }
         cfg.update(overrides or {})
+        cfg = {k: v for k, v in cfg.items() if v is not None}
         path = tmp_path / "config.yaml"
         path.write_text(yaml.safe_dump(cfg))
         return path
@@ -44,6 +45,7 @@ def write_config(tmp_path):
 
 
 def make_data(n: int = 104, seed: int = 0) -> pd.DataFrame:
+    """National weekly data with spend in the same units as sales."""
     rng = np.random.default_rng(seed)
     return pd.DataFrame(
         {
@@ -54,3 +56,11 @@ def make_data(n: int = 104, seed: int = 0) -> pd.DataFrame:
             "promo": rng.integers(0, 2, n),
         }
     )
+
+
+def make_geo_data(n: int = 60, geos: tuple[str, ...] = ("north", "south", "west")) -> pd.DataFrame:
+    """Geo-level weekly data: one row per geo per week."""
+    frames = []
+    for i, geo in enumerate(geos):
+        frames.append(make_data(n, seed=i).assign(region=geo, population=1_000_000 * (i + 1)))
+    return pd.concat(frames, ignore_index=True)
