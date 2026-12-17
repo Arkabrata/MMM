@@ -1,0 +1,38 @@
+# Pull weekly spend and impressions from ad platforms into a CSV the model can read.
+#   uv run mmm-tool pull configs/sources_example.yaml
+# Credentials come from environment variables or a git-ignored .env file (see .env.example and
+# docs/connectors.md). Never put tokens in this file: the loader rejects credential-like keys.
+
+start_date: 2024-01-01          # moved forward to the first full week if needed
+# end_date: 2025-12-28          # default: end of the last complete week
+week_start: monday              # weeks are labelled by their first day
+currency: INR                   # optional: fail if an account reports a different currency
+output: ../data/media_weekly.csv
+
+sources:
+  - type: meta
+    account_id: act_1234567890
+    channel: meta_prospecting   # campaigns that match no rule
+    campaign_rules:             # optional; case-insensitive name match, first rule wins
+      - name: meta_retargeting
+        contains: [retarget, rtg, remarketing]
+
+  - type: google_ads
+    customer_id: 123-456-7890
+    # login_customer_id: 987-654-3210   # manager (MCC) account, if you access through one
+    # Campaign types map to channels by default:
+    #   SEARCH -> google_search, VIDEO -> youtube, DISPLAY -> google_display,
+    #   PERFORMANCE_MAX -> google_pmax, SHOPPING -> google_shopping, DEMAND_GEN -> google_demand_gen
+    channel_map:
+      SHOPPING: google_pmax     # e.g. model Shopping together with Performance Max
+    campaign_rules:             # optional; checked before channel_map
+      - name: google_brand_search
+        contains: [brand]
+
+# Optional: join your own sales by week and write a ready-to-fit model config.
+sales:
+  path: ../data/sales.csv
+  date_column: date             # daily or weekly dates both work
+  target_column: revenue        # summed per week
+  control_columns: [avg_price]  # averaged per week
+model_config: from_sources.yaml # written next to this file

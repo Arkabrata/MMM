@@ -1,15 +1,15 @@
 """Command line entry point.
 
-mmm-tool check CONFIG        validate config and data
+mmm-tool check CONFIG        validate config, data and lift tests
 mmm-tool fit CONFIG          fit the model, write a run folder
 mmm-tool optimize RUN_DIR    budget optimisation on a fitted run
+mmm-tool pull SOURCES        pull weekly spend from Meta / Google Ads into a CSV
 mmm-tool ui                  open the web interface
 """
 
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 import warnings
 from datetime import datetime
@@ -93,13 +93,50 @@ def cmd_optimize(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_pull(args: argparse.Namespace) -> int:
+    from mmm_tool.connectors import (
+        ConnectorError,
+        SourcesConfigError,
+        load_dotenv,
+        load_sources_config,
+        pull,
+    )
+
+    load_dotenv(Path.cwd() / ".env")
+    try:
+        config = load_sources_config(args.sources)
+        result = pull(config)
+    except (SourcesConfigError, ConnectorError) as err:
+        print(f"Error: {err}", file=sys.stderr)
+        return 1
+    result.print()
+    if result.model_config:
+        print(f"Next: uv run mmm-tool check {result.model_config}")
+    return 0
+
+
 def cmd_ui(args: argparse.Namespace) -> int:
-    app = Path(__file__).with_name("app.py")
-    cmd = [sys.executable, "-m", "streamlit", "run", str(app), "--server.port", str(args.port)]
-    cmd += ["--browser.gatherUsageStats", "false"]
-    if args.headless:
-        cmd += ["--server.headless", "true"]
-    return subprocess.call(cmd)
+    import webbrowser
+
+    import uvicorn
+
+    from mmm_tool.api import create_app
+    from mmm_tool.api.server import WEB_DIR
+
+    if not (WEB_DIR / "index.html").exists():
+        print(
+            "Note: the web UI is not built yet; run `npm --prefix frontend ci && npm --prefix frontend run "
+            "build`. The API still starts (see /api/docs).",
+            file=sys.stderr,
+        )
+    url = (
+        f"http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0') else args.host}:{args.port}"
+    )
+    print(f"mmm-tool UI on {url} (Ctrl+C to stop)")
+    if not args.headless:
+        webbrowser.open(url)
+    uvicorn.run(create_app(), host=args.host, port=args.port, log_level="warning")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -132,8 +169,15 @@ def main(argv: list[str] | None = None) -> int:
                        metavar="CH=DEC:INC", help="per-channel bounds, e.g. tv=0.5:0.2 (repeatable)")  # fmt: skip
     p_opt.set_defaults(func=cmd_optimize)
 
+    p_pull = sub.add_parser("pull", help="pull weekly spend from Meta / Google Ads into a CSV")
+    p_pull.add_argument("sources", help="path to a sources YAML (see configs/sources_example.yaml)")
+    p_pull.set_defaults(func=cmd_pull)
+
     p_ui = sub.add_parser("ui", help="open the web interface")
     p_ui.add_argument("--port", type=int, default=8501)
+    p_ui.add_argument(
+        "--host", default="127.0.0.1", help="use 0.0.0.0 to accept other machines (e.g. in Docker)"
+    )
     p_ui.add_argument("--headless", action="store_true", help="do not open a browser")
     p_ui.set_defaults(func=cmd_ui)
 

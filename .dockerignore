@@ -21,9 +21,16 @@ data/*
 !data/example_weekly.csv
 !data/example_lift_tests.csv
 
+# Built inside the image instead.
+frontend/node_modules
+src/mmm_tool/web
+
 # Not needed at runtime.
 tests/
 docs/
 Dockerfile
 docker-compose.yml
 .dockerignore
+
+# Credentials never go into the image
+.env

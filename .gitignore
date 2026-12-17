@@ -19,3 +19,10 @@ outputs/
 
 # Local editor/agent settings
 .claude/
+
+# Credentials for data connectors
+.env
+
+# Web UI build output (npm --prefix frontend run build) and dependencies
+src/mmm_tool/web/
+frontend/node_modules/

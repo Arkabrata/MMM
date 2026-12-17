@@ -9,7 +9,7 @@ services:
   mmm-tool:
     build: .
     image: mmm-tool:latest
-    init: true                      # forwards stop signals to the Streamlit child process
+    init: true                      # clean shutdown on stop signals
     ports:
       - "8501:8501"
     environment:

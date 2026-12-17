@@ -2,14 +2,14 @@
 
 A **Bayesian Marketing Mix Modelling (MMM)** tool built on Google's [Meridian](https://developers.google.com/meridian), with a **budget optimiser** and a **web interface**. Give it a weekly CSV of sales and media spend (national or by region), and it estimates each channel's incremental contribution, its ROI with credible intervals, and its marginal ROI. It can be calibrated with lift-test results, and then recommends how to re-split the budget to get more out of the same spend.
 
-Meridian provides the model. This project adds what's needed to use it repeatably on real data: validated configs, data-quality checks before any fitting, convergence gating, standard reports, scenario planning, and a UI for people who don't use the command line.
+Meridian provides the model. This project adds what's needed to use it repeatably on real data: connectors for Meta and Google Ads, validated configs, data-quality checks before any fitting, lift-test calibration, convergence gating, standard reports, scenario planning, and a React web app for people who don't use the command line.
 
 ![Budget optimiser](docs/images/ui_optimiser.png)
 
 ## What it does
 
 ```
-weekly CSV + YAML config          (or upload a CSV in the web UI)
+Meta / Google Ads APIs ── pull ──▶ weekly CSV + YAML config     (or upload a CSV in the web UI)
         │
         ▼
   check ──── config validation + data-quality checks (seconds, no fitting)
@@ -32,7 +32,7 @@ weekly CSV + YAML config          (or upload a CSV in the web UI)
              → optimisations/opt_<timestamp>/ (allocation, curves, Meridian HTML report)
 ```
 
-Every step is available from the command line (`mmm-tool check | fit | optimize`) and from the web UI (`mmm-tool ui`).
+Every step is available from the command line (`mmm-tool pull | check | fit | optimize`) and from the web UI (`mmm-tool ui`).
 
 ## Example results
 
@@ -94,13 +94,19 @@ The model then weighs the experiment against the observational data rather than 
 
 ## Web interface
 
-`uv run mmm-tool ui` opens a local Streamlit app with three pages:
+`uv run mmm-tool ui` serves a React web app (and the API behind it) at http://localhost:8501:
 
-- **Fit a model**: pick a config, or upload a CSV and choose the date, outcome, spend and control columns (guessed from column names), plus an optional lift-test CSV. Data and lift-test checks run straight away; then fit with one click.
-- **Results**: headline metrics, an interactive model-fit chart, and a channel table and ROI chart with credible intervals for any past run, plus downloads.
-- **Budget optimiser**: choose a goal (fixed budget, target ROI or target marginal ROI), set global or per-channel limits in an editable table, and see the new allocation, response curves and profit impact. Results can be downloaded or saved to the run folder.
+- **Runs**: every fitted model with status (converged, quick test, calibrated, geo), spend, media ROI and fit quality.
+- **New model**: a three-step flow. Pick a config, or upload a CSV and map its columns (date, outcome, spend, controls, region; guessed from names), optionally with a lift-test CSV and an ROI prior. Data and lift-test checks run straight away, then the fit runs as a **background job** with a live log; you can leave the page and come back.
+- **Run results**: headline metrics, an interactive predicted-vs-actual chart with the no-media baseline, a channel table with ROI intervals and marginal ROI, an ROI chart, lift-test calibration before and after adjustment, saved scenarios and downloads (including Meridian's HTML report).
+- **Budget optimiser**: fixed budget, target ROI or target marginal ROI; global and per-channel limits; current vs optimised spend, response curves with uncertainty and the outcome, ROI and profit impact. Save to the run or download as CSV.
+- **Data sources**: which Meta and Google Ads credentials are set (names only) and a one-click pull that previews the weekly data and links straight to fitting it.
 
-![Results page](docs/images/ui_results.png)
+![Runs dashboard](docs/images/ui_runs.png)
+
+![Run results](docs/images/ui_results.png)
+
+**How it's built.** A FastAPI backend (`src/mmm_tool/api/`) wraps the same functions the CLI uses; fits and data pulls run on a single background worker so requests never block, and the UI polls for progress. The frontend (`frontend/`) is React 19 + TypeScript, built with Vite, styled with Tailwind CSS, with Recharts for charts and TanStack Query for data fetching. `mmm-tool ui` serves the built app and the API from one process; the interactive API docs are at `/api/docs`.
 
 ## Design decisions
 
@@ -112,17 +118,21 @@ The model then weighs the experiment against the observational data rather than 
 - **Experiments calibrate, they don't override.** Lift tests become priors (after Meridian's spend, recency and duration adjustments) rather than fixed values, so a single noisy test can't dominate years of data, and conflicting evidence shows up as a wider interval instead of a silent overwrite.
 - **Optimise within realistic limits.** Recommendations are bounded per channel (default ±30% of current spend), because response curves are least reliable far from the spend levels the model has seen. Each channel keeps its historical weekly pattern and cost per unit; only its total changes.
 - **Safe model loading.** Meridian saves models as pickles, which can run code when loaded. The UI only loads `model.pkl` from run folders this tool created under `outputs/` and never unpickles uploaded files. `posterior.nc` holds the samples in a safe format.
-- **One pipeline, two front ends.** The CLI and UI call the same `run_fit` and `optimize` functions; the UI renders charts from each run's CSVs, so browsing results never needs the model in memory.
+- **One pipeline, two front ends.** The CLI and the web app call the same `run_fit`, `optimize` and `pull` functions. Long work runs as background jobs (one at a time, since a fit uses most of the CPU) with live logs, and the UI renders charts from each run's CSVs, so browsing results never loads a model.
+- **The API only touches the project's own files.** Every config, run and file a request names is matched against a strict pattern and resolved inside `configs/`, `data/uploads/` or `outputs/`; downloads are allow-listed (never `model.pkl`), uploads are CSV only, and credentials are reported as set/unset, never returned.
 
 ## Quick start
 
-Requires [uv](https://docs.astral.sh/uv/). Python 3.13; Meridian pulls in TensorFlow and JAX (about 1 GB).
+Requires [uv](https://docs.astral.sh/uv/) and, for the web app, [Node.js](https://nodejs.org/) 20+. Python 3.13; Meridian pulls in TensorFlow and JAX (about 1 GB).
 
 ```bash
 git clone https://github.com/Arkabrata/MMM.git && cd MMM
 uv sync
-uv run mmm-tool ui                                  # web interface at http://localhost:8501
+npm --prefix frontend ci && npm --prefix frontend run build   # builds the web app into the package
+uv run mmm-tool ui                                            # web app at http://localhost:8501
 ```
+
+For frontend development, run `uv run mmm-tool ui --headless` and `npm --prefix frontend run dev` side by side; Vite serves the app with hot reload on port 5173 and forwards `/api` to the backend.
 
 Or from the command line:
 
@@ -148,16 +158,20 @@ Everything in `data/` (except the demo file) and `outputs/` is git-ignored, so r
 
 ### Getting data in
 
-The tool reads one CSV (or the upload in the UI); it has no built-in connectors to ad platforms. Typical routes:
+**Built-in connectors for Meta and Google Ads (including YouTube).** `mmm-tool pull` reads daily campaign spend and impressions through the Meta Marketing API and the Google Ads API, maps campaigns to channels (by campaign type and optional name rules, e.g. brand vs generic search, prospecting vs retargeting), and writes one row per week. It can join your sales CSV and write a model config ready to `check` and `fit`:
 
-- **Exports:** weekly spend reports from Meta Ads Manager, Google Ads (which includes YouTube), DV360 and others, joined with sales by week. Fine for a first model.
-- **A data pipeline:** tools such as Fivetran, Airbyte, Supermetrics or Funnel load platform data into a warehouse (BigQuery, Snowflake...), and a scheduled query produces this CSV. Best for regular refreshes.
+```bash
+cp .env.example .env                                   # credentials, git-ignored
+uv run mmm-tool pull configs/sources_example.yaml      # after editing accounts and dates
+```
 
-Either way, aggregate to one row per week (and region, for geo models), with spend in the same currency as revenue.
+Credentials come only from environment variables or `.env`, never from config files, and are kept out of URLs, logs and the Docker image. The pull uses whole weeks, checks every account reports the same currency, and drops channels with no spend. See [docs/connectors.md](docs/connectors.md) for creating credentials and the channel mapping. The **Data sources** page in the UI does the same with one click.
+
+For other platforms (TikTok, DV360, Amazon...), export weekly spend or load it through a pipeline tool (Fivetran, Airbyte, Supermetrics, Funnel) into a warehouse, then produce the same CSV shape: one row per week (and region, for geo models), spend in the same currency as revenue.
 
 ## Deploying for a team
 
-The repo ships a `Dockerfile` and `docker-compose.yml`, so another team can run the web UI on their own server or cloud VM without installing Python. The image is Python 3.13 slim with dependencies installed from `uv.lock` (`uv sync --frozen --no-dev`), runs as a non-root user and serves the UI on port 8501.
+The repo ships a `Dockerfile` and `docker-compose.yml`, so another team can run the web UI on their own server or cloud VM without installing Python. A Node stage builds the React app; the final image is Python 3.13 slim with dependencies installed from `uv.lock` (`uv sync --frozen --no-dev`), runs as a non-root user and serves the app and API on port 8501.
 
 ```bash
 docker compose up -d --build        # build and start; UI at http://<host>:8501
@@ -174,13 +188,13 @@ docker run -d --init -p 8501:8501 -e MMM_APP_PASSWORD='choose-a-password' \
 
 **Volumes.** `/app/data` holds data files and CSVs uploaded in the UI (`data/uploads/`); `/app/outputs` holds fitted runs. Mount both so work survives container restarts and upgrades. A new named volume starts with the demo data from the image; a bind mount (`-v ./data:/app/data`) hides it, so copy in your own CSVs. To use your own configs, mount a folder over `/app/configs`. CLI commands run in the same container, e.g. `docker compose exec mmm-tool mmm-tool fit configs/example.yaml`.
 
-**Access control.** The UI has no user accounts. Set `MMM_APP_PASSWORD` (e.g. in a `.env` file next to `docker-compose.yml`) and every page asks for that shared password first; leave it unset and the app opens straight away, as it does locally. The password is compared in constant time and never logged. This is a basic gate, not real authentication: for team use, also put the app behind your company's SSO or reverse proxy over HTTPS (for example oauth2-proxy, Cloudflare Access or Google Cloud IAP) and don't expose port 8501 directly to the internet. Streamlit needs WebSocket support from the proxy.
+**Access control.** The UI has no user accounts. Set `MMM_APP_PASSWORD` (e.g. in a `.env` file next to `docker-compose.yml`) and the app shows a sign-in screen first (the API rejects requests without a valid session cookie); leave it unset and the app opens straight away, as it does locally. The password is compared in constant time and never logged. This is a basic gate, not real authentication: for team use, also put the app behind your company's SSO or reverse proxy over HTTPS (for example oauth2-proxy, Cloudflare Access or Google Cloud IAP) and don't expose port 8501 directly to the internet.
 
 **Resources.** Meridian pulls in TensorFlow and JAX, so the image is several GB. Fits run on CPU; give the container at least 2 CPUs and 4 GB RAM, and 8 GB or more for many channels or geo models (fits with many channels use several GB). If a fit dies with exit code 137, it ran out of memory: raise the limit in `docker-compose.yml`.
 
 **Known limits.**
 
-- **One fit at a time per instance.** A fit runs inside the web process and blocks it for its duration (about 40 s on the demo data, much longer for large models); other users' requests wait. For heavy use, run several instances or run fits as batch jobs with the CLI.
+- **One fit at a time per instance.** Fits run on a background worker, so the app stays responsive, but they queue: a second fit waits for the first (about 40 s on the demo data, much longer for large models). Job history is kept in memory and lost on restart; finished runs are on disk. For heavy use, run several instances or run fits as batch jobs with the CLI.
 - **Runs are stored on local disk** in `/app/outputs`. There is no database or object storage; back up the volume, and don't share one `outputs` volume between instances that fit at the same time.
 - **`model.pkl` is a pickle**, which can run code when loaded. Only mount the app's own `outputs/` folder, never a folder other people can write files into.
 - **No per-user isolation.** Everyone who can open the app sees and can use every run and upload. Use separate instances (and volumes) for teams that must not see each other's data.
@@ -196,27 +210,29 @@ src/mmm_tool/
   report.py     tables, plots, HTML report, saved model, run metadata
   pipeline.py   fit → diagnose → write outputs (shared by CLI and UI)
   optimize.py   budget scenarios, bounds, response curves, plots
-  app.py        Streamlit web interface
-  cli.py        `mmm-tool check | fit | optimize | ui`
+  api/          FastAPI backend for the web app + background job runner
+  connectors/   Meta and Google Ads API connectors, sources config, weekly pull
+  cli.py        `mmm-tool pull | check | fit | optimize | ui`
 configs/        examples (plain and lift-test calibrated) and a many-channel template
 data/           input CSVs (demo dataset included)
-tests/          unit, UI and end-to-end tests
+frontend/       React + TypeScript web app (Vite, Tailwind, Recharts, TanStack Query)
+tests/          unit, API and end-to-end tests
 Dockerfile, docker-compose.yml   container image and compose file for hosting the UI
 ```
 
 ## Tests
 
 ```bash
-uv run pytest            # 84 fast tests: configs, data checks, lift tests, Meridian inputs, optimiser rules, UI pages and password gate (~8 s)
-uv run pytest -m slow    # 6 end-to-end tests: national, geo and calibrated fits, three optimisation scenarios (~50 s)
+uv run pytest                     # 140 fast tests: configs, data checks, lift tests, connectors (mocked APIs), API endpoints, auth, path safety (~7 s)
+uv run pytest -m slow             # 7 end-to-end tests: national, geo and calibrated fits, optimisation, a fit-optimise-save run through the API (~60 s)
 uv run ruff check .
+npm --prefix frontend test        # frontend unit tests (Vitest)
+npm --prefix frontend run typecheck
 ```
-
-UI tests use Streamlit's headless `AppTest` runner, including a CSV upload that checks column guessing, config generation and data checks.
 
 ## Roadmap
 
-- Data connectors for ad platforms (Meta, Google Ads, YouTube) or a warehouse table, instead of CSV only
+- More connectors (TikTok, DV360, a warehouse table) and region-level pulls for geo models
 - Reach and frequency inputs for video channels
 - Holdout validation for out-of-sample accuracy
 - Forward-looking planning: optimise a future period with a planned flighting pattern
@@ -225,4 +241,4 @@ UI tests use Streamlit's headless `AppTest` runner, including a CSV upload that 
 
 MIT licensed, see [LICENSE](LICENSE).
 
-Modelling and optimisation are done by [Google Meridian](https://github.com/google/meridian) (Apache 2.0). The UI uses [Streamlit](https://streamlit.io) and [Altair](https://altair-viz.github.io). This project is independent and not affiliated with or endorsed by Google. The demo dataset is derived from [pymc-marketing](https://github.com/pymc-labs/pymc-marketing) (Apache 2.0); see [data/README.md](data/README.md).
+Modelling and optimisation are done by [Google Meridian](https://github.com/google/meridian) (Apache 2.0). The web app uses [FastAPI](https://fastapi.tiangolo.com), [React](https://react.dev), [Vite](https://vite.dev), [Tailwind CSS](https://tailwindcss.com), [Recharts](https://recharts.org) and [TanStack Query](https://tanstack.com/query). This project is independent and not affiliated with or endorsed by Google. The demo dataset is derived from [pymc-marketing](https://github.com/pymc-labs/pymc-marketing) (Apache 2.0); see [data/README.md](data/README.md).
