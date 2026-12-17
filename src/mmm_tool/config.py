@@ -53,6 +53,7 @@ class ModelConfig:
     adstock_max_lag: int = 8
     knots: int | str = "auto"
     roi_prior: RoiPrior | None = None
+    lift_tests: Path | None = None  # CSV of incrementality experiments, see calibration.py
     output_dir: Path = Path("outputs")
     sampler: SamplerConfig = field(default_factory=SamplerConfig)
 
@@ -80,7 +81,7 @@ class ModelConfig:
 KNOWN_KEYS = {
     "data_path", "date_column", "target_column", "spend_columns", "media_columns",
     "control_columns", "geo_column", "population_column", "kpi_type", "revenue_per_kpi_column",
-    "adstock", "adstock_max_lag", "knots", "roi_prior", "output_dir", "sampler",
+    "adstock", "adstock_max_lag", "knots", "roi_prior", "lift_tests", "output_dir", "sampler",
 }  # fmt: skip
 
 
@@ -168,6 +169,7 @@ def load_config(path: str | Path) -> ModelConfig:
         raise ConfigError("knots must be 'auto' or a positive integer")
 
     roi_prior = _build(RoiPrior, raw.get("roi_prior"), "roi_prior")
+    lift_tests = _optional_str(raw, "lift_tests")
     if roi_prior and roi_prior.sigma <= 0:
         raise ConfigError("roi_prior.sigma must be positive")
     sampler = _build(SamplerConfig, raw.get("sampler"), "sampler") or SamplerConfig()
@@ -188,6 +190,7 @@ def load_config(path: str | Path) -> ModelConfig:
         adstock_max_lag=lag,
         knots=knots,
         roi_prior=roi_prior,
+        lift_tests=(path.parent / lift_tests).resolve() if lift_tests else None,
         output_dir=(base / raw.get("output_dir", "outputs")).resolve(),
         sampler=sampler,
     )

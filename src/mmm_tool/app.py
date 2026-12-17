@@ -23,6 +23,7 @@ import pandas as pd
 import streamlit as st
 import yaml
 
+from mmm_tool.calibration import CalibrationError, load_lift_tests
 from mmm_tool.cli import quiet_warnings
 from mmm_tool.config import ADSTOCK_TYPES, ConfigError, load_config
 from mmm_tool.data import DataError, check_data, load_data
@@ -154,7 +155,14 @@ def build_config_from_upload() -> Path | None:
         lag = a2.number_input("Max carryover (weeks)", 1, 52, 8)
         knots_auto = a3.checkbox("Automatic baseline knots", True)
         knots = "auto" if knots_auto else int(a3.number_input("Knots", 1, 200, 12))
-        use_prior = st.checkbox("Set an ROI prior (e.g. from benchmarks or experiments)")
+        lift_upload = st.file_uploader(
+            "Lift tests (optional CSV)",
+            type="csv",
+            key="lift_upload",
+            help="One row per experiment: channel, start_date, end_date, and roi + roi_se "
+            "or incremental_outcome + incremental_outcome_se. Optional: spend, kpi_type.",
+        )
+        use_prior = st.checkbox("Set an ROI prior (e.g. from benchmarks)")
         roi_prior = None
         if use_prior:
             p1, p2 = st.columns(2)
@@ -187,6 +195,9 @@ def build_config_from_upload() -> Path | None:
     }
     if geo != "(national data)":
         cfg.update(geo_column=geo, population_column=population)
+    if lift_upload is not None:
+        (UPLOAD_DIR / f"{name}_lift_tests.csv").write_bytes(lift_upload.getvalue())
+        cfg["lift_tests"] = f"{name}_lift_tests.csv"
     if roi_prior:
         cfg["roi_prior"] = roi_prior
     path = UPLOAD_DIR / f"{name}.yaml"
@@ -224,6 +235,28 @@ def page_fit() -> None:
     if not show_check(config, df):
         return
 
+    lift_tests = None
+    if config.lift_tests:
+        st.subheader("Lift-test calibration")
+        try:
+            lift_tests = load_lift_tests(config.lift_tests, config, df)
+        except CalibrationError as err:
+            st.error(f"**Lift-test problem:** {err}")
+            return
+        st.caption(
+            f"{len(lift_tests.table)} experiment(s) will calibrate the ROI of "
+            f"{', '.join(lift_tests.channels)}. Meridian adjusts each result for spend level, "
+            "recency and carryover outside the test window."
+        )
+        st.dataframe(
+            lift_tests.table.assign(
+                start_date=lift_tests.table["start_date"].dt.date,
+                end_date=lift_tests.table["end_date"].dt.date,
+            ).style.format({"roi": "{:.2f}", "roi_se": "{:.2f}", "spend": "{:,.0f}"}),
+            hide_index=True,
+            use_container_width=True,
+        )
+
     st.subheader("Fit")
     quick = st.toggle("Quick test run (about 15 s, not for decisions)", value=False)
     if st.button("Fit model", type="primary"):
@@ -232,7 +265,7 @@ def page_fit() -> None:
         log = io.StringIO()
         with st.status("Fitting Meridian model… (full fit: about a minute per few channels)", expanded=False) as status:  # fmt: skip
             with contextlib.redirect_stdout(log):
-                result = run_fit(config, df, quick=quick)
+                result = run_fit(config, df, quick=quick, lift_tests=lift_tests)
             st.code(log.getvalue()[-6000:])
             status.update(label="Fit finished", state="complete")
         st.session_state["last_run"] = result.run_dir
@@ -317,6 +350,9 @@ def page_results() -> None:
         st.warning("Quick test run: too few samples for decisions.")
     if not info["converged"]:
         st.warning("This model did not converge. Treat its numbers with caution.")
+    calibrated = info.get("calibrated_channels") or []
+    if calibrated:
+        st.info(f"🧪 Calibrated with lift tests for: {', '.join(calibrated)}")
 
     m = st.columns(5)
     m[0].metric("Media ROI", f"{total['roi_mean']:.2f}")
@@ -370,6 +406,26 @@ def page_results() -> None:
         st.subheader("ROI by channel")
         st.altair_chart(roi_chart(channels), use_container_width=True)
         st.caption("Bars: mean ROI. Lines: 94% credible interval. Dashed: break-even.")
+
+    calibration_path = run / "calibration.csv"
+    if calibration_path.exists():
+        with st.expander("Lift tests used for calibration"):
+            st.dataframe(
+                pd.read_csv(calibration_path).rename(
+                    columns={
+                        "test_roi": "Test ROI",
+                        "test_roi_se": "Test SE",
+                        "adjusted_roi": "Adjusted ROI",
+                        "adjusted_roi_se": "Adjusted SE",
+                    }
+                ),
+                hide_index=True,
+                use_container_width=True,
+            )
+            st.caption(
+                "Adjusted values are what entered the model as ROI priors, after Meridian's "
+                "corrections for spend level, recency and test duration."
+            )
 
     with st.expander("Run details and downloads"):
         st.json(info)

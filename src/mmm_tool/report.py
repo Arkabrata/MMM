@@ -17,6 +17,7 @@ from meridian.analysis.analyzer import Analyzer
 from meridian.analysis.summarizer import Summarizer
 from meridian.model.model import Meridian, save_mmm
 
+from mmm_tool.calibration import calibration_table
 from mmm_tool.config import ModelConfig
 from mmm_tool.model import Diagnostics
 
@@ -139,6 +140,9 @@ def write_outputs(
     diagnostics.rhat_by_param.to_csv(run_dir / "convergence.csv")
     fit = fit_table(mmm)
     fit.to_csv(run_dir / "fit.csv", index=False)
+    calibration = calibration_table(mmm)
+    if calibration is not None:
+        calibration.to_csv(run_dir / "calibration.csv", index=False)
     plot_model_fit(fit, run_dir / "model_fit.png")
     plot_roi(table, run_dir / "roi.png")
 
@@ -164,6 +168,9 @@ def write_outputs(
         "adstock": config.adstock,
         "adstock_max_lag": config.adstock_max_lag,
         "knots": mmm.model_spec.knots,
+        "calibrated_channels": sorted(calibration["channel"].unique())
+        if calibration is not None
+        else [],
         "quick_mode": quick,
         "converged": diagnostics.converged,
         "divergences": diagnostics.divergences,

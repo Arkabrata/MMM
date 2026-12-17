@@ -16,6 +16,7 @@ from meridian.model.model import Meridian
 from meridian.model.prior_distribution import PriorDistribution
 from meridian.model.spec import ModelSpec
 
+from mmm_tool.calibration import LiftTests, calibrated_prior
 from mmm_tool.config import ModelConfig
 
 MAX_RHAT = 1.2  # Meridian's own threshold for a converged parameter (Analyzer.rhat_summary)
@@ -84,13 +85,24 @@ def build_input_data(config: ModelConfig, df: pd.DataFrame) -> InputData:
     return builder.build()
 
 
-def build_spec(config: ModelConfig, n_periods: int) -> ModelSpec:
+def build_spec(
+    config: ModelConfig,
+    n_periods: int,
+    *,
+    input_data: InputData | None = None,
+    lift_tests: LiftTests | None = None,
+) -> ModelSpec:
     kwargs = {
         "max_lag": config.adstock_max_lag,
         "adstock_decay_spec": config.adstock,
         "knots": config.resolve_knots(n_periods),
     }
-    if config.roi_prior:
+    if lift_tests is not None:
+        if input_data is None:
+            raise ValueError("input_data is required to calibrate with lift tests")
+        # Calibrated channels get experiment-based priors; others keep roi_prior or the default.
+        kwargs["prior"] = calibrated_prior(config, input_data, lift_tests)
+    elif config.roi_prior:
         # Same construction as Meridian's default roi_m: backend distribution, backend float dtype.
         kwargs["prior"] = PriorDistribution(
             roi_m=backend.tfd.LogNormal(
@@ -102,14 +114,22 @@ def build_spec(config: ModelConfig, n_periods: int) -> ModelSpec:
     return ModelSpec(**kwargs)
 
 
-def fit(config: ModelConfig, df: pd.DataFrame, *, quick: bool = False) -> Meridian:
-    """Build and fit the model on the full dataset.
+def fit(
+    config: ModelConfig,
+    df: pd.DataFrame,
+    *,
+    quick: bool = False,
+    lift_tests: LiftTests | None = None,
+) -> Meridian:
+    """Build and fit the model on the full dataset, calibrated with ``lift_tests`` if given.
 
     ``quick`` uses very few samples to check the pipeline runs; its results are not reliable.
     """
     data = build_input_data(config, df)
     n_periods = df[config.date_column].nunique()
-    spec = build_spec(config, n_periods)
+    spec = build_spec(config, n_periods, input_data=data, lift_tests=lift_tests)
+    if lift_tests is not None:
+        print(f"Calibrating ROI priors with lift tests for: {', '.join(lift_tests.channels)}")
     mmm = Meridian(input_data=data, model_spec=spec)
 
     s = config.sampler

@@ -1,0 +1,37 @@
+# Example config with lift-test calibration: the demo data plus two (hypothetical) experiments.
+# Copy this file for your own data. Paths are relative to this file.
+
+data_path: ../data/example_weekly.csv
+date_column: date_week          # one row per week, no gaps or duplicates
+target_column: y                # the KPI to explain
+kpi_type: revenue               # revenue | non_revenue (e.g. units, sign-ups)
+
+spend_columns:                  # media SPEND per period in the target's currency; one per channel
+  - x1
+  - x2
+# media_columns:                # optional: impressions/GRPs per channel, same order as spend_columns.
+#   - x1_impressions            # If omitted, spend is used as the media variable.
+#   - x2_impressions
+
+control_columns:                # non-media drivers: promotions, holidays, price, trend
+  - event_1
+  - event_2
+  - t
+
+adstock: geometric              # carryover shape: geometric | binomial
+adstock_max_lag: 8              # max periods an ad keeps having an effect
+knots: auto                     # baseline flexibility over time; auto = one knot per ~9 weeks
+
+# Incrementality experiments (geo holdouts, conversion lift studies...) used to calibrate ROI.
+# One row per test: channel, start_date, end_date and either roi + roi_se or
+# incremental_outcome + incremental_outcome_se. See README > Lift-test calibration.
+lift_tests: ../data/example_lift_tests.csv
+
+output_dir: ../outputs          # each run gets its own timestamped folder here
+
+sampler:                        # MCMC settings (No-U-Turn sampler)
+  chains: 4
+  n_adapt: 1000
+  n_burnin: 500
+  n_keep: 1000
+  seed: 42

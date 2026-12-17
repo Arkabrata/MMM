@@ -1,6 +1,6 @@
 # mmm-tool
 
-A **Bayesian Marketing Mix Modelling (MMM)** tool built on Google's [Meridian](https://developers.google.com/meridian), with a **budget optimiser** and a **web interface**. Give it a weekly CSV of sales and media spend (national or by region), and it estimates each channel's incremental contribution, its ROI with credible intervals, and its marginal ROI. It then recommends how to re-split the budget to get more out of the same spend.
+A **Bayesian Marketing Mix Modelling (MMM)** tool built on Google's [Meridian](https://developers.google.com/meridian), with a **budget optimiser** and a **web interface**. Give it a weekly CSV of sales and media spend (national or by region), and it estimates each channel's incremental contribution, its ROI with credible intervals, and its marginal ROI. It can be calibrated with lift-test results, and then recommends how to re-split the budget to get more out of the same spend.
 
 Meridian provides the model. This project adds what's needed to use it repeatably on real data: validated configs, data-quality checks before any fitting, convergence gating, standard reports, scenario planning, and a UI for people who don't use the command line.
 
@@ -16,6 +16,7 @@ weekly CSV + YAML config          (or upload a CSV in the web UI)
         │
         ▼
   fit ────── Meridian model: adstock + Hill saturation + controls + time-varying baseline
+        │    optional lift-test calibration of channel ROI priors
         │    NUTS sampling on the full dataset; gated on divergences and r-hat
         ▼
   outputs/run_<timestamp>/
@@ -68,11 +69,34 @@ The response curves show why: x2 flattens out earlier, so its last units of spen
 
 Other scenarios: a different total (`--budget 120000`), or a flexible budget that spends as long as ROI stays above a target (`--target-roi 4` raises spend to 140k for +37% incremental sales at ROI 4.0), or as long as marginal ROI stays above a target.
 
+## Lift-test calibration
+
+Observational data alone can't always separate channels that move together, or tell a channel that drives sales from one that just runs when sales are high anyway. Experiments can: geo holdouts, conversion lift studies (Meta, Google), matched-market tests. Add their results to calibrate the model:
+
+```yaml
+# in the config
+lift_tests: ../data/lift_tests.csv
+```
+
+```csv
+channel,start_date,end_date,roi,roi_se,incremental_outcome,incremental_outcome_se,spend
+meta,2025-03-03,2025-04-27,2.4,0.5,,,
+search,2025-06-02,2025-07-13,,,182000,41000,61500
+```
+
+One row per experiment, with either the measured **ROI and its standard error**, or the **incremental outcome and its standard error** (converted using the test's spend). `spend` is optional when the test falls inside the modelled period: it is then summed from the data. Several tests per channel are allowed. Use `kpi_type: non_revenue` for tests measured in conversions (requires a `revenue_per_kpi_column` in the model).
+
+Each result goes through Meridian's `CalibrationBuilder`, which turns it into an ROI prior for that channel. It corrects for the test being run at a different spend level, at a different time, and over a window too short to capture all carryover. Those corrections widen the uncertainty: on the demo data, a test reporting ROI 5.96 ± 1.19 enters the model as 6.00 ± 1.70. Uncalibrated channels keep the default (or configured) prior.
+
+The model then weighs the experiment against the observational data rather than copying it. On the demo data, a hypothetical x2 test that agrees with the model (ROI 2.5 ± 0.3) leaves x2's ROI at 2.35. One that disagrees (ROI 4.0 ± 0.3) pulls it from 2.32 to 2.70, a large move but not all the way, because 3½ years of data point the other way. Calibrated runs are marked in the Results page, and `calibration.csv` in the run folder records each test before and after adjustment.
+
+`check` validates the file before any fitting: unknown channels, bad dates, missing standard errors, tests outside the data without a spend, and significantly negative results (which can't be used as ROI priors) are all reported up front. Try it with `configs/example_calibrated.yaml`.
+
 ## Web interface
 
 `uv run mmm-tool ui` opens a local Streamlit app with three pages:
 
-- **Fit a model**: pick a config, or upload a CSV and choose the date, outcome, spend and control columns (guessed from column names). Data checks run straight away; then fit with one click.
+- **Fit a model**: pick a config, or upload a CSV and choose the date, outcome, spend and control columns (guessed from column names), plus an optional lift-test CSV. Data and lift-test checks run straight away; then fit with one click.
 - **Results**: headline metrics, an interactive model-fit chart, and a channel table and ROI chart with credible intervals for any past run, plus downloads.
 - **Budget optimiser**: choose a goal (fixed budget, target ROI or target marginal ROI), set global or per-channel limits in an editable table, and see the new allocation, response curves and profit impact. Results can be downloaded or saved to the run folder.
 
@@ -85,6 +109,7 @@ Other scenarios: a different total (`--budget 120000`), or a flexible budget tha
 - **Catch unit mistakes before they bias ROI.** Meridian's default ROI prior has a median around 1.2. If spend is recorded in thousands while revenue is in units, every channel's ROI is pulled down by that prior. `check` flags a target-to-spend ratio above 50x as a likely unit mismatch. I found this by prototyping on the original demo data, where it cut R² to 0.03.
 - **Automatic baseline flexibility.** Meridian models seasonality and trend through "knots" in a time-varying baseline. One knot (Meridian's national default) underfits (R² 0.75 on the demo data); 60 knots starts to hurt convergence. `knots: auto` uses one knot per ~9 weeks, which gave R² 0.95 with clean convergence.
 - **Convergence gates the result.** `fit` exits with code 2 if there are divergences or any r-hat ≥ 1.2 (Meridian's threshold), so a scheduled job cannot silently publish an unconverged model. The UI warns before optimising on a quick or unconverged run.
+- **Experiments calibrate, they don't override.** Lift tests become priors (after Meridian's spend, recency and duration adjustments) rather than fixed values, so a single noisy test can't dominate years of data, and conflicting evidence shows up as a wider interval instead of a silent overwrite.
 - **Optimise within realistic limits.** Recommendations are bounded per channel (default ±30% of current spend), because response curves are least reliable far from the spend levels the model has seen. Each channel keeps its historical weekly pattern and cost per unit; only its total changes.
 - **Safe model loading.** Meridian saves models as pickles, which can run code when loaded. The UI only loads `model.pkl` from run folders this tool created under `outputs/` and never unpickles uploaded files. `posterior.nc` holds the samples in a safe format.
 - **One pipeline, two front ends.** The CLI and UI call the same `run_fit` and `optimize` functions; the UI renders charts from each run's CSVs, so browsing results never needs the model in memory.
@@ -121,11 +146,21 @@ Config options: carryover shape (`geometric` or `binomial`), max carryover lag, 
 
 Everything in `data/` (except the demo file) and `outputs/` is git-ignored, so real data is never committed by accident. Files uploaded through the UI are saved to `data/uploads/`.
 
+### Getting data in
+
+The tool reads one CSV (or the upload in the UI); it has no built-in connectors to ad platforms. Typical routes:
+
+- **Exports:** weekly spend reports from Meta Ads Manager, Google Ads (which includes YouTube), DV360 and others, joined with sales by week. Fine for a first model.
+- **A data pipeline:** tools such as Fivetran, Airbyte, Supermetrics or Funnel load platform data into a warehouse (BigQuery, Snowflake...), and a scheduled query produces this CSV. Best for regular refreshes.
+
+Either way, aggregate to one row per week (and region, for geo models), with spend in the same currency as revenue.
+
 ## Project layout
 
 ```
 src/mmm_tool/
   config.py     load + validate YAML configs
+  calibration.py  lift-test loading, validation and Meridian calibrated priors
   data.py       load CSV + data-quality checks (national and geo)
   model.py      build Meridian input data and model spec, fit, diagnose
   report.py     tables, plots, HTML report, saved model, run metadata
@@ -133,7 +168,7 @@ src/mmm_tool/
   optimize.py   budget scenarios, bounds, response curves, plots
   app.py        Streamlit web interface
   cli.py        `mmm-tool check | fit | optimize | ui`
-configs/        example and many-channel template
+configs/        examples (plain and lift-test calibrated) and a many-channel template
 data/           input CSVs (demo dataset included)
 tests/          unit, UI and end-to-end tests
 ```
@@ -141,8 +176,8 @@ tests/          unit, UI and end-to-end tests
 ## Tests
 
 ```bash
-uv run pytest            # 63 fast tests: configs, data checks, Meridian inputs, optimiser rules, UI pages (~6 s)
-uv run pytest -m slow    # 5 end-to-end tests: national and geo fits, three optimisation scenarios (~40 s)
+uv run pytest            # 83 fast tests: configs, data checks, lift tests, Meridian inputs, optimiser rules, UI pages (~8 s)
+uv run pytest -m slow    # 6 end-to-end tests: national, geo and calibrated fits, three optimisation scenarios (~50 s)
 uv run ruff check .
 ```
 
@@ -150,7 +185,7 @@ UI tests use Streamlit's headless `AppTest` runner, including a CSV upload that 
 
 ## Roadmap
 
-- ROI calibration from lift tests and experiments
+- Data connectors for ad platforms (Meta, Google Ads, YouTube) or a warehouse table, instead of CSV only
 - Reach and frequency inputs for video channels
 - Holdout validation for out-of-sample accuracy
 - Forward-looking planning: optimise a future period with a planned flighting pattern

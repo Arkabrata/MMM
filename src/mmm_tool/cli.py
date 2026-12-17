@@ -15,6 +15,7 @@ import warnings
 from datetime import datetime
 from pathlib import Path
 
+from mmm_tool.calibration import CalibrationError, load_lift_tests
 from mmm_tool.config import ConfigError, load_config
 from mmm_tool.data import DataError, check_data, load_data
 
@@ -36,7 +37,12 @@ def _load(config_path: str):
     print(f"Channels ({len(config.channels)}): {', '.join(config.channels)}")
     print(f"Controls ({len(config.control_columns)}): {', '.join(config.control_columns) or '-'}")
     report.print()
-    return config, df
+    lift_tests = None
+    if config.lift_tests:
+        lift_tests = load_lift_tests(config.lift_tests, config, df)
+        print()
+        lift_tests.print()
+    return config, df, lift_tests
 
 
 def cmd_check(args: argparse.Namespace) -> int:
@@ -47,8 +53,8 @@ def cmd_check(args: argparse.Namespace) -> int:
 def cmd_fit(args: argparse.Namespace) -> int:
     from mmm_tool.pipeline import run_fit
 
-    config, df = _load(args.config)
-    result = run_fit(config, df, quick=args.quick)
+    config, df, lift_tests = _load(args.config)
+    result = run_fit(config, df, quick=args.quick, lift_tests=lift_tests)
     print(f"\nOutputs written to {result.run_dir}")
     if args.quick:
         print("Quick mode: results are for checking the pipeline only, not for decisions.")
@@ -134,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return args.func(args)
-    except (ConfigError, DataError) as err:
+    except (ConfigError, DataError, CalibrationError) as err:
         print(f"Error: {err}", file=sys.stderr)
         return 1
     except ValueError as err:  # includes OptimizeError

@@ -13,6 +13,7 @@ wheels/
 data/*
 !data/example_weekly.csv
 !data/README.md
+!data/example_lift_tests.csv
 outputs/
 *.nc
 

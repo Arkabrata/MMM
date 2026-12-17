@@ -19,7 +19,8 @@ def project(tmp_path, monkeypatch):
     """A project folder with the example config and data; the app reads paths from the cwd."""
     shutil.copytree(ROOT / "configs", tmp_path / "configs")
     (tmp_path / "data").mkdir()
-    shutil.copy(ROOT / "data" / "example_weekly.csv", tmp_path / "data")
+    for name in ["example_weekly.csv", "example_lift_tests.csv"]:
+        shutil.copy(ROOT / "data" / name, tmp_path / "data")
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -124,3 +125,31 @@ def test_upload_csv_builds_config(project):
     assert cfg["spend_columns"] == ["tv_spend", "search_spend"]
     assert cfg["control_columns"] == ["promo"]
     assert any("Data OK: 104 periods" in s.value for s in at.success)
+
+
+def test_fit_page_shows_lift_tests(project):
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    at.selectbox[0].set_value(project / "configs" / "example_calibrated.yaml").run()
+    assert not at.exception
+    assert any(h.value == "Lift-test calibration" for h in at.subheader)
+    assert any("calibrate the ROI of x1, x2" in c.value for c in at.caption)
+
+
+def test_results_page_marks_calibrated_run(project):
+    run = fake_run(project)
+    info = json.loads((run / "run_info.json").read_text())
+    (run / "run_info.json").write_text(json.dumps({**info, "calibrated_channels": ["x2"]}))
+    pd.DataFrame(
+        [
+            {
+                "channel": "x2",
+                "test_roi": 2.5,
+                "test_roi_se": 0.3,
+                "adjusted_roi": 2.5,
+                "adjusted_roi_se": 0.39,
+            }
+        ]
+    ).to_csv(run / "calibration.csv", index=False)
+    at = select_page(AppTest.from_file(APP).run(timeout=60), "Results")
+    assert not at.exception
+    assert any("Calibrated with lift tests for: x2" in i.value for i in at.info)
