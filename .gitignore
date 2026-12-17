@@ -1,0 +1,16 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Business data and run outputs: never commit by accident
+data/*
+!data/example_weekly.csv
+outputs/
+*.nc

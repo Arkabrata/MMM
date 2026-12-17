@@ -1,0 +1,40 @@
+[project]
+name = "mmm-tool"
+version = "0.1.0"
+description = "In-house Marketing Mix Modelling tool built on pymc-marketing."
+readme = "README.md"
+authors = [
+    { name = "Arkabrata Chakraborty", email = "46030955+Arkabrata@users.noreply.github.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    # Pinned below the next minor release: pymc-marketing's API changes between minors.
+    # Bump deliberately and re-run the tests when upgrading.
+    "pymc-marketing>=1.6.0,<1.7",
+    "pyyaml>=6.0.5",
+]
+
+[project.scripts]
+mmm-tool = "mmm_tool.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13.17,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]  # `ruff format` wraps code; long prose in docstrings and messages is fine
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: fits a real model (takes about a minute)"]
+filterwarnings = ["ignore::SyntaxWarning", "ignore::FutureWarning"]

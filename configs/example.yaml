@@ -1,0 +1,29 @@
+# Example config, using pymc-marketing's demo dataset (2 channels, 179 weeks).
+# Copy this file for your own data. Paths are relative to this file.
+
+data_path: ../data/example_weekly.csv
+date_column: date_week          # one row per week, no gaps or duplicates
+target_column: y                # what you want to explain, e.g. sales or revenue
+
+channel_columns:                # media SPEND per period, one column per channel
+  - x1
+  - x2
+
+control_columns:                # non-media drivers: promos, holidays, price, trend
+  - event_1
+  - event_2
+  - t
+
+adstock: geometric              # carryover shape: geometric | delayed | weibull_pdf | weibull_cdf
+adstock_max_lag: 8              # max periods an ad keeps having an effect
+saturation: logistic            # diminishing returns: logistic | hill | michaelis_menten | tanh
+yearly_seasonality: 2           # Fourier terms; 0 switches seasonality off
+
+output_dir: ../outputs          # each run gets its own timestamped folder here
+
+sampler:                        # MCMC settings; defaults are fine for most datasets
+  chains: 4
+  tune: 1500
+  draws: 1000
+  target_accept: 0.9
+  random_seed: 42
